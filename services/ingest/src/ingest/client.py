@@ -1,13 +1,15 @@
 import asyncio
 import json
-
+from datetime import datetime, timezone
 import websockets
+from producer import TradeProducer
 
 WS_URL = "wss://advanced-trade-ws.coinbase.com"
 PRODUCTS = ["BTC-USD", "ETH-USD", "SOL-USD"]
 
 
-async def main():
+async def stream(producer):
+    count = 0
     async with websockets.connect(WS_URL, max_size=None) as ws:
         # one subscribe message per channel
         for channel in ("market_trades", "heartbeats"):
@@ -23,8 +25,22 @@ async def main():
                 continue
             for event in msg.get("events", []):
                 for t in event.get("trades", []):
-                    print(t["product_id"], t["side"], t["price"], t["size"], t["time"])
+                    # keep when we received it, separate from when it traded
+                    t["received_at"] = datetime.now(timezone.utc).isoformat()
+                    producer.send(t)
+                    count += 1
+                    if count % 100 == 0:
+                        print(f"produced {count} trades")
 
+def main():
+    producer = TradeProducer()
+    try:
+        asyncio.run(stream(producer))
+    except KeyboardInterrupt:
+        print("stopping")
+    finally:
+        producer.close()
+        print(f"delivered {producer.sent}, failed {producer.failed}")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
